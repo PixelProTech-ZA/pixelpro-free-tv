@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>You're offline — PIXELPRO TV</title>
+<link rel="icon" href="icon-32.png">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#0A0A0F;--card:#1A1A2E;--border:#2A2A4A;--purple:#7B2FFF;--teal:#00D4AA;--muted:#7070A0;--grad:linear-gradient(90deg,#7B2FFF,#00D4AA)}
+body{background:var(--bg);color:#fff;font-family:'Rajdhani',Arial,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center}
+.box{max-width:420px}
+.icon{width:88px;height:88px;margin:0 auto 24px;border-radius:22px;background:var(--card);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:38px}
+h1{font-size:clamp(26px,6vw,34px);letter-spacing:2px;margin-bottom:12px;font-weight:800}
+h1 span{background:var(--grad);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
+p{color:var(--muted);font-size:15px;line-height:1.65;margin-bottom:28px;font-weight:500}
+p strong{color:#fff}
+button{background:var(--grad);border:none;border-radius:10px;padding:14px 28px;color:#000;font-weight:800;font-size:15px;letter-spacing:2px;cursor:pointer}
+.wifi{margin-top:22px;font-size:13px;color:var(--muted)}
+.wifi a{color:var(--teal);text-decoration:none;font-weight:700}
+</style>
+</head>
+<body>
+  <div class="box">
+    <div class="icon">📡</div>
+    <h1>YOU'RE <span>OFFLINE</span></h1>
+    <p>PixelPro Free TV needs an internet connection to load channels. Check your <strong>WiFi or mobile data</strong> and try again.</p>
+    <button onclick="location.reload()">↻ RETRY</button>
+    <div class="wifi">WiFi trouble? Call us: <a href="tel:0651971461">065 197 1461</a></div>
+  </div>
+</body>
+</html>

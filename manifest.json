@@ -1,0 +1,56 @@
+{
+  "name": "PixelPro Free TV — Watch Live Now",
+  "short_name": "PixelPro TV",
+  "description": "South Africa's free live TV streaming directory. 100% free, no sign-up — SA, gospel, news, movies and global channels in one place.",
+  "start_url": "./index.html?source=pwa",
+  "scope": "./",
+  "id": "/pixelpro-free-tv",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone", "browser"],
+  "orientation": "any",
+  "background_color": "#0A0A0F",
+  "theme_color": "#0A0A0F",
+  "lang": "en-ZA",
+  "dir": "ltr",
+  "categories": ["entertainment", "news", "lifestyle"],
+  "prefer_related_applications": false,
+  "icons": [
+    { "src": "icon-16.png", "sizes": "16x16", "type": "image/png", "purpose": "any" },
+    { "src": "icon-32.png", "sizes": "32x32", "type": "image/png", "purpose": "any" },
+    { "src": "icon-48.png", "sizes": "48x48", "type": "image/png", "purpose": "any" },
+    { "src": "icon-72.png", "sizes": "72x72", "type": "image/png", "purpose": "any" },
+    { "src": "icon-96.png", "sizes": "96x96", "type": "image/png", "purpose": "any" },
+    { "src": "icon-128.png", "sizes": "128x128", "type": "image/png", "purpose": "any" },
+    { "src": "icon-144.png", "sizes": "144x144", "type": "image/png", "purpose": "any" },
+    { "src": "icon-152.png", "sizes": "152x152", "type": "image/png", "purpose": "any" },
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-384.png", "sizes": "384x384", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "screenshots": [],
+  "shortcuts": [
+    {
+      "name": "Live TV",
+      "short_name": "Live TV",
+      "description": "Jump straight to Live TV channels",
+      "url": "./index.html?cat=Live%20TV",
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "News",
+      "short_name": "News",
+      "description": "Jump straight to News channels",
+      "url": "./index.html?cat=News",
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Gospel",
+      "short_name": "Gospel",
+      "description": "Jump straight to Gospel channels",
+      "url": "./index.html?cat=Gospel",
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}
