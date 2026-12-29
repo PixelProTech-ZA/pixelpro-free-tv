@@ -7,6 +7,10 @@ const store = {
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const favs = new Set(store.get('favs', []));
 const signal = store.get('signal', {});      // url -> 'ok' | 'bad', only from real attempts on this device
+const broke = store.get('broke', {});        // url -> time PLAY last failed; the signal check must not turn these green
+const FRESH = 6 * 3600e3, SKIPS = 5;
+const isBroke = (u) => Date.now() - (broke[u] || 0) < FRESH;
+let watchdog = 0, skipped = 0;
 let filter = 'English', query = '', view = [], pos = 0, hls = null, bytes = 0, turn = 0, attempt = 0, scanning = false;
 
 const video = $('video'), screenEl = $('screen');
@@ -19,7 +23,7 @@ function matches(c) {
 }
 function refresh(keep) {
   const was = keep && current();
-  view = CHANNELS.filter(matches);
+  view = CHANNELS.filter(matches).sort((a, b) => (signal[a.u] === 'bad') - (signal[b.u] === 'bad'));   // dead ones sink
   pos = Math.max(0, view.indexOf(was));
   const list = $('list'); list.textContent = '';
   view.forEach((c, i) => {
@@ -27,7 +31,7 @@ function refresh(keep) {
     d.className = 'dot ' + (signal[c.u] || '');
     s.textContent = c.l + ' · ' + c.c;
     b.append(d, document.createTextNode(c.n), s);
-    b.onclick = () => { tune(i); play(); };
+    b.onclick = () => { tune(i); skipped = 0; play(); };
     li.append(b); list.append(li);
   });
   show();
@@ -43,6 +47,7 @@ function show() {
 }
 function stop() {
   attempt++;
+  clearInterval(watchdog);
   if (hls) { hls.destroy(); hls = null; }
   video.pause(); video.removeAttribute('src'); video.load();
   screenEl.classList.remove('live');
@@ -64,45 +69,81 @@ function play() {
   const c = current(); if (!c) return;
   stop();
   const mine = attempt;
+  let netTries = 0, mediaTries = 0, started = false, lastTime = 0, still = 0;
   const failed = () => {
     if (mine !== attempt) return;
-    clearTimeout(timer); mark(c, 'bad'); stop();
-    $('state').textContent = 'No signal. It may be off air or blocked here. Try the next one.';
+    broke[c.u] = Date.now(); store.set('broke', broke); mark(c, 'bad'); stop();
+    if (!navigator.onLine) { $('state').textContent = 'You are offline. Check your WiFi.'; return; }
+    const next = nextAlive();
+    if (next !== null && skipped < SKIPS) {
+      skipped++;
+      $('state').textContent = 'No signal. Trying the next channel…';
+      const at = attempt;
+      setTimeout(() => { if (at === attempt) { tune(next); play(); } }, 900);
+    } else $('state').textContent = 'No signal. Turn the dial and try another.';
   };
-  const timer = setTimeout(failed, 20000);
   $('state').textContent = 'Tuning…';
-  video.onplaying = () => { if (mine !== attempt) return; clearTimeout(timer); screenEl.classList.add('live'); mark(c, 'ok'); };
-  const start = () => video.play().catch(() => { clearTimeout(timer); screenEl.classList.add('live'); });
+  video.onplaying = () => { if (mine !== attempt) return; started = true; skipped = 0; netTries = 0; delete broke[c.u]; store.set('broke', broke); screenEl.classList.add('live'); mark(c, 'ok'); };
+  const start = () => video.play().catch(() => { clearInterval(watchdog); screenEl.classList.add('live'); });   // phone wants a tap
   if (window.Hls && Hls.isSupported()) {
-    hls = new Hls({ capLevelToPlayerSize: true, maxBufferLength: 20, startLevel: 0 });
+    hls = new Hls({ capLevelToPlayerSize: true, startLevel: 0, maxBufferLength: 30, backBufferLength: 30, liveSyncDurationCount: 4 });
     hls.on(Hls.Events.FRAG_LOADED, (_, d) => { bytes += d.frag.stats.total; $('data').textContent = (bytes / 1048576).toFixed(1) + ' MB used'; });
     hls.on(Hls.Events.MANIFEST_PARSED, start);
-    hls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal) failed(); });
+    hls.on(Hls.Events.ERROR, (_, d) => {
+      if (!d.fatal || mine !== attempt) return;
+      if (d.type === Hls.ErrorTypes.MEDIA_ERROR && mediaTries++ < 2) hls.recoverMediaError();
+      else if (d.type === Hls.ErrorTypes.NETWORK_ERROR && started && netTries++ < 3) setTimeout(() => { if (mine === attempt && hls) hls.startLoad(); }, 1500 * netTries);
+      else failed();
+    });
     hls.loadSource(c.u); hls.attachMedia(video);
   } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
     video.onerror = failed; video.src = c.u; start();
     $('data').textContent = 'Data count not available on this device';
-  } else failed();
+  } else { failed(); return; }
+  // Watchdog: 20 s to start; once playing, a 12 s freeze reloads, a 30 s freeze gives up.
+  watchdog = setInterval(() => {
+    if (mine !== attempt) return;
+    if (started && video.paused) { still = 0; return; }
+    still = video.currentTime === lastTime ? still + 1 : 0; lastTime = video.currentTime;
+    if (!started && still >= 20) failed();
+    else if (started && still === 12 && hls) { hls.stopLoad(); hls.startLoad(-1); }
+    else if (started && still >= 30) failed();
+  }, 1000);
+}
+function nextAlive() {
+  for (let k = 1; k < view.length; k++) { const i = (pos + k) % view.length; if (signal[view[i].u] !== 'bad') return i; }
+  return null;
 }
 /* Signal check: asks each listed stream for its playlist. An answer means it is reachable from this
    connection; only pressing PLAY proves that it plays. */
-async function scan() {
+async function answers(url) {
+  const get = async (u) => {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 9000);
+    try { const r = await fetch(u, { signal: ctl.signal, cache: 'no-store' }); const body = r.ok ? await r.text() : ''; return body.includes('#EXTM3U') ? { body, url: r.url } : null; }
+    catch (e) { return null; } finally { clearTimeout(t); }
+  };
+  const top = await get(url); if (!top) return false;
+  if (!top.body.includes('#EXT-X-STREAM-INF')) return true;
+  const line = top.body.split('\n').map((l) => l.trim()).find((l) => l && !l.startsWith('#'));   // first quality level
+  return !!line && !!(await get(new URL(line, top.url).href));
+}
+async function scan(list) {
   if (scanning) { scanning = false; return; }
   scanning = true;
-  const queue = [...view]; const total = queue.length; let done = 0;
+  const queue = [...list], total = queue.length; let done = 0;
   const worker = async () => {
     while (scanning && queue.length) {
-      const c = queue.shift(), ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 9000);
-      let ok = false;
-      try { const r = await fetch(c.u, { signal: ctl.signal, cache: 'no-store' }); ok = r.ok && (await r.text()).includes('#EXTM3U'); } catch (e) {}
-      clearTimeout(t);
+      const c = queue.shift(), ok = await answers(c.u);
       if (!navigator.onLine) { scanning = false; break; }
-      mark(c, ok ? 'ok' : 'bad');
-      $('scan').textContent = `Stop (${++done}/${total})`;
+      mark(c, ok && !isBroke(c.u) ? 'ok' : 'bad');
+      $('scan').textContent = `Stop check (${++done}/${total})`;
     }
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
+  if (done === total) store.set('checked', Date.now());
   scanning = false; $('scan').textContent = 'Signal check';
+  if (!screenEl.classList.contains('live') && $('state').textContent !== 'Tuning…') { const c = current(); refresh(!!c && signal[c.u] !== 'bad'); }   // re-order only when nothing is playing
+  drawDial();
 }
 
 /* The dial: every channel is a star on an arc; turning moves the arc under a fixed needle. */
@@ -135,12 +176,12 @@ dial.onpointermove = (e) => { if (dragX === null) return; const d = Math.trunc((
 dial.onpointerup = dial.onpointercancel = () => { dragX = null; };
 let lastWheel = 0;
 dial.addEventListener('wheel', (e) => { e.preventDefault(); if (Date.now() - lastWheel < 90) return; lastWheel = Date.now(); tune(pos + Math.sign(e.deltaY || e.deltaX)); }, { passive: false });
-dial.onkeydown = (e) => { if (e.key === 'ArrowRight') tune(pos + 1); else if (e.key === 'ArrowLeft') tune(pos - 1); else if (e.key === 'Enter') play(); else return; e.preventDefault(); };
+dial.onkeydown = (e) => { if (e.key === 'ArrowRight') tune(pos + 1); else if (e.key === 'ArrowLeft') tune(pos - 1); else if (e.key === 'Enter') { skipped = 0; play(); } else return; e.preventDefault(); };
 
 $('prev').onclick = () => tune(pos - 1);
 $('next').onclick = () => tune(pos + 1);
-$('play').onclick = play;
-$('scan').onclick = scan;
+$('play').onclick = () => { skipped = 0; play(); };
+$('scan').onclick = () => scan(view);
 $('fav').onclick = () => { const c = current(); if (!c) return; favs.has(c.u) ? favs.delete(c.u) : favs.add(c.u); store.set('favs', [...favs]); show(); };
 $('q').oninput = (e) => { query = e.target.value.trim().toLowerCase(); stop(); refresh(); };
 ['English', 'All', 'Playing here', '★ Kept', ...new Set(CHANNELS.map((c) => c.c))].forEach((f) => {
@@ -192,6 +233,8 @@ function paint(t) {
 }
 addEventListener('resize', size);
 size(); refresh(); clock(); setInterval(clock, 1000); requestAnimationFrame(paint);
+// check every channel on first visit, then every six hours
+if (navigator.onLine && Date.now() - store.get('checked', 0) > FRESH) scan(CHANNELS);
 
 let ask = null;
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); ask = e; $('install').hidden = false; });

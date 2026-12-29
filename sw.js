@@ -1,5 +1,5 @@
 // PixelPro Free TV service worker. Caches only this app's own files; live streams are never cached.
-const CACHE = 'pixelpro-tv-v2.0.0';
+const CACHE = 'pixelpro-tv-v2.1.0';
 const SHELL = ['./', './index.html', './style.css', './app.js', './channels.js', './hls.light.min.js', './manifest.json',
   './offline.html', './icon-192.png', './icon-512.png', './icon-maskable-192.png', './icon-maskable-512.png', './apple-touch-icon.png'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())));
