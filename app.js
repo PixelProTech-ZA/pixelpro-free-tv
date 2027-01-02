@@ -10,7 +10,20 @@ const signal = store.get('signal', {});      // url -> 'ok' | 'bad', only from r
 const broke = store.get('broke', {});        // url -> time PLAY last failed; the signal check must not turn these green
 const FRESH = 6 * 3600e3, SKIPS = 5;
 const isBroke = (u) => Date.now() - (broke[u] || 0) < FRESH;
-let watchdog = 0, skipped = 0;
+let watchdog = 0, skipped = 0, waiting = -1;
+const RETRY = 60000;
+/* 24/7: keep the screen on, and never give up for good. waiting = the attempt a retry belongs to. */
+let wake = null;
+async function stayAwake() {
+  if (document.hidden || (wake && !wake.released) || !navigator.wakeLock) return;
+  try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+}
+function retryLater(moveOn) {
+  const at = waiting = attempt;
+  setTimeout(() => { if (at !== attempt) return; skipped = 0; if (moveOn && navigator.onLine) tune(pos + 1); play(); }, RETRY);
+}
+addEventListener('online', () => { if (waiting === attempt) { skipped = 0; play(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && screenEl.classList.contains('live')) stayAwake(); });
 let filter = 'English', query = '', view = [], pos = 0, hls = null, bytes = 0, turn = 0, attempt = 0, scanning = false;
 
 const video = $('video'), screenEl = $('screen');
@@ -45,7 +58,27 @@ function show() {
   $('count').textContent = CHANNELS.length + ' CHANNELS';
   drawDial();
 }
+/* House promo: after 20 minutes of watching, a 15 s card over the muted live channel. */
+const PROMO_EVERY = 1200, PROMO_MS = 15000;
+let watched = 0, promoT = 0, wasMuted = false;
+function endPromo() {
+  if ($('promo').hidden) return;
+  clearTimeout(promoT); $('promo').hidden = true; video.muted = wasMuted;
+}
+function showPromo() {
+  watched = 0; wasMuted = video.muted; video.muted = true;
+  // A video in its own full screen would hide the card.
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else if (video.webkitDisplayingFullscreen) video.webkitExitFullscreen();
+  $('promo').hidden = false;
+  promoT = setTimeout(endPromo, PROMO_MS);
+}
+setInterval(() => {
+  if (!$('promo').hidden || document.hidden || video.paused || video.readyState < 3 || !screenEl.classList.contains('live')) return;
+  if (++watched >= PROMO_EVERY) showPromo();
+}, 1000);
 function stop() {
+  endPromo();
   attempt++;
   clearInterval(watchdog);
   if (hls) { hls.destroy(); hls = null; }
@@ -69,29 +102,31 @@ function play() {
   const c = current(); if (!c) return;
   stop();
   const mine = attempt;
-  let netTries = 0, mediaTries = 0, started = false, lastTime = 0, still = 0;
+  let netTries = 0, mediaTries = 0, mediaAt = 0, blocked = false, started = false, lastTime = 0, still = 0;
   const failed = () => {
     if (mine !== attempt) return;
+    if (!navigator.onLine) { stop(); $('state').textContent = 'You are offline. The channel returns when the internet does.'; retryLater(); return; }
     broke[c.u] = Date.now(); store.set('broke', broke); mark(c, 'bad'); stop();
-    if (!navigator.onLine) { $('state').textContent = 'You are offline. Check your WiFi.'; return; }
     const next = nextAlive();
     if (next !== null && skipped < SKIPS) {
       skipped++;
       $('state').textContent = 'No signal. Trying the next channel…';
       const at = attempt;
       setTimeout(() => { if (at === attempt) { tune(next); play(); } }, 900);
-    } else $('state').textContent = 'No signal. Turn the dial and try another.';
+    } else { $('state').textContent = 'No signal. Trying another in a minute, or turn the dial.'; retryLater(true); }
   };
   $('state').textContent = 'Tuning…';
-  video.onplaying = () => { if (mine !== attempt) return; started = true; skipped = 0; netTries = 0; delete broke[c.u]; store.set('broke', broke); screenEl.classList.add('live'); mark(c, 'ok'); };
-  const start = () => video.play().catch(() => { clearInterval(watchdog); screenEl.classList.add('live'); });   // phone wants a tap
+  video.onended = failed;
+  video.onplaying = () => { if (mine !== attempt) return; stayAwake(); blocked = false; started = true; skipped = 0; netTries = 0; delete broke[c.u]; store.set('broke', broke); screenEl.classList.add('live'); mark(c, 'ok'); };
+  const start = () => video.play().catch(() => { blocked = true; screenEl.classList.add('live'); });   // phone wants a tap
   if (window.Hls && Hls.isSupported()) {
     hls = new Hls({ capLevelToPlayerSize: true, startLevel: 0, maxBufferLength: 30, backBufferLength: 30, liveSyncDurationCount: 4 });
     hls.on(Hls.Events.FRAG_LOADED, (_, d) => { bytes += d.frag.stats.total; $('data').textContent = (bytes / 1048576).toFixed(1) + ' MB used'; });
     hls.on(Hls.Events.MANIFEST_PARSED, start);
     hls.on(Hls.Events.ERROR, (_, d) => {
       if (!d.fatal || mine !== attempt) return;
-      if (d.type === Hls.ErrorTypes.MEDIA_ERROR && mediaTries++ < 2) hls.recoverMediaError();
+      if (d.type === Hls.ErrorTypes.MEDIA_ERROR && Date.now() - mediaAt > 60000) mediaTries = 0;
+      if (d.type === Hls.ErrorTypes.MEDIA_ERROR && mediaTries++ < 2) { mediaAt = Date.now(); hls.recoverMediaError(); }
       else if (d.type === Hls.ErrorTypes.NETWORK_ERROR && started && netTries++ < 3) setTimeout(() => { if (mine === attempt && hls) hls.startLoad(); }, 1500 * netTries);
       else failed();
     });
@@ -103,7 +138,7 @@ function play() {
   // Watchdog: 20 s to start; once playing, a 12 s freeze reloads, a 30 s freeze gives up.
   watchdog = setInterval(() => {
     if (mine !== attempt) return;
-    if (started && video.paused) { still = 0; return; }
+    if ((started || blocked) && video.paused) { still = 0; return; }
     still = video.currentTime === lastTime ? still + 1 : 0; lastTime = video.currentTime;
     if (!started && still >= 20) failed();
     else if (started && still === 12 && hls) { hls.stopLoad(); hls.startLoad(-1); }
